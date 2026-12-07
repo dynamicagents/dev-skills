@@ -146,7 +146,7 @@ GUARDRAILS["issue-discovery"] = [
   // a discovery run.
   "Report only",
   "public issues in the repository that holds the root cause",
-  // The finding unit, and where it lands. Without the second half a root cause in core
+  // The finding unit, and where it lands. Without the second half a root cause in agents-core
   // with effects in its consumers becomes an issue per consumer, which is the volume this
   // rule exists to stop.
   "One finding is one root cause",
@@ -187,7 +187,7 @@ GUARDRAILS["issue-discovery"] = [
   "never closes, reopens, edits or comments",
   "Never read, echo, log or copy a credential",
   // This run reads every checkout in the train and may run commands in them, and some of
-  // those commands write: starter's `check` regenerates its runtime types. Both halves are
+  // those commands write: a playback run dirties agents-core's cassettes. Both halves are
   // pinned, because the obvious rule is the dangerous one: a run that restores a checkout
   // it found dirty destroys the uncommitted work that was already there, which is changing
   // source by the only route a discovery run has left.
@@ -485,8 +485,9 @@ test("the audit clones the gates it is reached through", () => {
 
 /**
  * A recursive clone checks out each gitlink, which is dev-gates' known-good combination and
- * lags `main`, while the gatekeeper deploys its `main`. A run reading the pins reads code
- * nothing runs, and every `HEAD`, permalink and commit it reports after that looks current.
+ * lags `main`, while `main` is what each repository ships next. A run reading the pins reads
+ * code nothing will ship, and every `HEAD`, permalink and commit it reports after that looks
+ * current.
  */
 test("every run that clones the gates reads them at their branch tips", () => {
   for (const dir of [AUDIT, RESTRUCTURE]) {
@@ -1464,8 +1465,8 @@ test("the shared issue reference names no single run's trailer as the one to mat
  * Both are resolved from the file that wrote them, which is the whole point: the one that
  * breaks silently is a pointer written at the depth of the wrong file, and a references file
  * naming `../issue-discovery/...` lands one directory short of where it meant. Nothing else
- * in this repository would catch it, since `da-verify-references` is wired in core, plugins
- * and starter and reads code comments rather than markdown prose.
+ * in this repository would catch it, since `devkit-verify-references` is wired in agents-core
+ * and agents-plugins and reads code comments rather than markdown prose.
  *
  * Anchored, so a `/tmp` handoff path and a workspace-root path in prose are not read as
  * pointers: neither resolves from the file that names it, and neither is meant to.
