@@ -14,7 +14,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { recordedCommit } from "../skills/superproject/scripts/submodule-config.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -241,7 +241,7 @@ test("the pull-request scripts refuse arguments that name nothing, before callin
     assert.equal(threads.status, 1);
     assert.match(threads.stderr, /is not a repository/);
 
-    const status = node(join(dir, "copilot-status.mjs"), ["core", "abc"], cwd);
+    const status = node(join(dir, "copilot-status.mjs"), ["agents-core", "abc"], cwd);
     assert.equal(status.status, 1);
     assert.match(status.stderr, /is not a pull request number/);
 
@@ -250,5 +250,64 @@ test("the pull-request scripts refuse arguments that name nothing, before callin
     assert.match(reply.stderr, /Pass the reply/);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+const GH = join(SKILLS, "pull-requests", "scripts", "gh.mjs");
+
+test("a GitHub remote names its owner in every spelling git accepts, and no other host does", async () => {
+  const { githubOwner } = await import(pathToFileURL(GH).href);
+  for (const [url, owner] of [
+    ["https://github.com/Looping-AI/slack-gate.git", "Looping-AI"],
+    ["https://github.com/dynamicagents/dev-gates", "dynamicagents"],
+    ["https://someone@github.com/dynamicagents/dev-gates.git", "dynamicagents"],
+    // What an `insteadOf` turns an HTTPS url into, and what `git remote get-url` reports.
+    ["git@github.com:Looping-AI/coding-agents.git", "Looping-AI"],
+    ["ssh://git@github.com/dynamicagents/dev-skills.git", "dynamicagents"],
+    ["https://gitlab.com/dynamicagents/dev-gates.git", null],
+    ["git@gitlab.com:dynamicagents/dev-gates.git", null],
+    ["../sub.git", null],
+    ["", null]
+  ]) {
+    assert.equal(githubOwner(url), owner, url);
+  }
+});
+
+/** What `parseRepo` makes of `value`, run from `cwd` in a process of its own. */
+const parsedFrom = (cwd, value) => {
+  const run = spawnSync(
+    "node",
+    [
+      "--input-type=module",
+      "-e",
+      `import { parseRepo } from ${JSON.stringify(pathToFileURL(GH).href)};` +
+        `console.log(JSON.stringify(parseRepo(${JSON.stringify(value)})));`
+    ],
+    { cwd, env, encoding: "utf8" }
+  );
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout);
+};
+
+test("a bare repository name takes the owner of the repository it is named from", () => {
+  const dir = scratch();
+  try {
+    const looping = join(dir, "app");
+    git(["init", "-b", "main", looping], dir);
+    git(["remote", "add", "origin", "https://github.com/Looping-AI/coding-agents.git"], looping);
+    assert.deepEqual(parsedFrom(looping, "slack-gate"), { owner: "Looping-AI", name: "slack-gate" });
+    // An explicit owner is never second-guessed.
+    assert.deepEqual(parsedFrom(looping, "dynamicagents/dev-skills"), { owner: "dynamicagents", name: "dev-skills" });
+
+    const local = join(dir, "local");
+    git(["init", "-b", "main", local], dir);
+    git(["remote", "add", "origin", "../sub.git"], local);
+    assert.deepEqual(parsedFrom(local, "dev-skills"), { owner: "dynamicagents", name: "dev-skills" });
+
+    const outside = join(dir, "outside");
+    mkdirSync(outside);
+    assert.deepEqual(parsedFrom(outside, "dev-skills"), { owner: "dynamicagents", name: "dev-skills" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
