@@ -157,6 +157,24 @@ test("sync skips a submodule with no checkout rather than acting on the workspac
   }
 });
 
+test("bootstrap installs nothing in a submodule with no package.json, and finishes", () => {
+  // `sub` holds only a README: a repository that is not an npm package yet.
+  const { dir, ws } = workspace();
+  try {
+    mkdirSync(join(ws, ".agents", "skills", "demo"), { recursive: true });
+    writeFileSync(join(ws, ".agents", "skills", "demo", "SKILL.md"), "---\nname: demo\ndescription: d\n---\n");
+
+    const run = node(join(SUPERPROJECT, "bootstrap.mjs"), [], ws);
+    assert.equal(run.status, 0, run.stderr);
+    assert.doesNotMatch(run.stdout, /\$ npm ci/);
+    assert.match(run.stdout, /No package\.json, nothing to install: sub/);
+    // The step after the installs still ran.
+    assert.ok(lstatSync(join(ws, ".claude", "skills", "demo")).isSymbolicLink());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the recorded pointer is what the index holds", () => {
   const { dir, ws, sub } = workspace();
   try {
