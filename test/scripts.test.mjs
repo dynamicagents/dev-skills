@@ -285,8 +285,21 @@ test("a GitHub remote names its owner in every spelling git accepts, and no othe
     // A hostname is case-insensitive, so a remote typed with capitals is still GitHub's.
     ["https://GitHub.com/Looping-AI/coding-agents.git", "Looping-AI"],
     ["git@GITHUB.COM:Looping-AI/slack-gate.git", "Looping-AI"],
+    // scp-like with no user, which ssh takes from its own config.
+    ["github.com:Looping-AI/coding-agents.git", "Looping-AI"],
+    // SSH over port 443, for a network that blocks port 22.
+    ["ssh://git@ssh.github.com:443/Looping-AI/slack-gate.git", "Looping-AI"],
+    ["git@ssh.github.com:dynamicagents/dev-skills.git", "dynamicagents"],
+    // The scheme aliases git still takes for SSH.
+    ["git+ssh://git@github.com/dynamicagents/dev-skills.git", "dynamicagents"],
+    ["ssh+git://git@github.com/dynamicagents/dev-skills.git", "dynamicagents"],
     ["https://gitlab.com/dynamicagents/dev-gates.git", null],
     ["git@gitlab.com:dynamicagents/dev-gates.git", null],
+    ["gitlab.com:dynamicagents/dev-gates.git", null],
+    // Neither another GitHub host nor a host that only begins like GitHub's is a remote.
+    ["https://gist.github.com/dynamicagents/0123abcd", null],
+    ["https://github.com.example.com/dynamicagents/dev-gates.git", null],
+    ["git@github.com.example.com:dynamicagents/dev-gates.git", null],
     ["../sub.git", null],
     ["", null]
   ]) {
