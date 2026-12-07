@@ -26,10 +26,11 @@ export const jsonLines = (text) =>
 /**
  * The owner in a GitHub remote url, in any spelling git accepts for one, or null for a
  * url that is not GitHub's. `git remote get-url` applies `insteadOf`, so an HTTPS url
- * arrives here as `git@github.com:` wherever SSH is somebody's local preference.
+ * arrives here as `git@github.com:` wherever SSH is somebody's local preference. A hostname
+ * is case-insensitive, so the match is too.
  */
 export const githubOwner = (url) =>
-  /^(?:(?:https?|ssh|git):\/\/(?:[^@/]+@)?github\.com(?::\d+)?\/|[^@/:]+@github\.com:)([A-Za-z0-9-]+)\//.exec(
+  /^(?:(?:https?|ssh|git):\/\/(?:[^@/]+@)?github\.com(?::\d+)?\/|[^@/:]+@github\.com:)([A-Za-z0-9-]+)\//i.exec(
     url ?? ""
   )?.[1] ?? null;
 

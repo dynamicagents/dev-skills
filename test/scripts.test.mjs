@@ -264,6 +264,9 @@ test("a GitHub remote names its owner in every spelling git accepts, and no othe
     // What an `insteadOf` turns an HTTPS url into, and what `git remote get-url` reports.
     ["git@github.com:Looping-AI/coding-agents.git", "Looping-AI"],
     ["ssh://git@github.com/dynamicagents/dev-skills.git", "dynamicagents"],
+    // A hostname is case-insensitive, so a remote typed with capitals is still GitHub's.
+    ["https://GitHub.com/Looping-AI/coding-agents.git", "Looping-AI"],
+    ["git@GITHUB.COM:Looping-AI/slack-gate.git", "Looping-AI"],
     ["https://gitlab.com/dynamicagents/dev-gates.git", null],
     ["git@gitlab.com:dynamicagents/dev-gates.git", null],
     ["../sub.git", null],
