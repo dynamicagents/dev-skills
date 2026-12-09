@@ -30,6 +30,12 @@ to edit before anything runs:
   config: `tsc` or the bundler names it;
 - anything tagged `@internal`, below.
 
+**The build that has to name it includes a dependent's.** A dependent already on the
+registry is compiled code, and a consumer's build never typechecks it again: there, only a
+missing export is named, by the bundler. So a changed signature or meaning of anything a
+released dependent calls is a minor, unless it ships under a new name with the old one
+removed, which the bundler names as a missing export.
+
 ## A minor
 
 The build cannot see the break, or the consumer answers it by moving a dependency rather than
@@ -48,9 +54,11 @@ by editing its own code:
 ## `@internal`
 
 An export whose doc comment carries `@internal` exists for the workspaces' own repositories and
-promises nobody else anything, so breaking it is a patch. That patch ships in one sitting with
-the patch of the repository that uses it: upstream first, then the dependent, raising its peer
-floor to it.
+promises nobody else anything, so removing or renaming it is a patch. A changed signature or
+meaning is not, by the rule above: a consumer still on the dependent's previous release runs
+its compiled calls against the new code, and nothing names the mismatch. Change one under a
+new name instead. The patch ships in one sitting with the patch of the repository that uses
+it: upstream first, then the dependent, raising its peer floor to it.
 
 Tag only what nothing outside those repositories imports. A deployment's import, or one in the
 code `create-dynamicagents` scaffolds, makes an export public. Which exports a package tags is
