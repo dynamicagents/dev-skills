@@ -36,6 +36,10 @@ missing export is named, by the bundler. So a changed signature or meaning of an
 released dependent calls is a minor, unless it ships under a new name with the old one
 removed, which the bundler names as a missing export.
 
+So a patch that renames or removes an export a dependent imports ships in one sitting with
+the dependent's patch that follows it, raising its floor to it: until that is out, the
+dependent's latest release does not bundle.
+
 ## A minor
 
 The build cannot see the break, or the consumer answers it by moving a dependency rather than
@@ -62,7 +66,8 @@ dependent's patches, and one that moves takes the same release.
 
 It **raises the floor** instead, in a minor, when it does need a change: a fix for what the
 upstream broke, or something only the new minor has. A later change that starts using
-something newer than the floor raises it the same way.
+something newer than the floor raises the floor to it: a patch within the minor the floor is
+in, and a minor onto a newer one.
 
 Nothing checks the floor. The build and the specs run only against the installed copy, the
 newest the range admits, so the floor is a claim about the oldest version it names, and
