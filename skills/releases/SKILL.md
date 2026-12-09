@@ -86,9 +86,10 @@ nobody can install. Each dependent then raises its floor, and the CLI goes last.
 
 ## Notes
 
-A minor or a major gets a GitHub release whose notes are the title of every pull request merged since the
-previous minor, patches included, so a consumer moving its range reads one list. A patch gets
-its tag and nothing on the Releases page. `npm-release.yml` is the home of how.
+Every version gets a GitHub release, a patch included, whose notes list the pull requests merged
+since the previous version. A consumer crossing several versions reads each one's, and Dependabot
+or Renovate gathers them for the range it moves. `npm-release.yml` is the home of how.
 
 So **a pull request's title is the line a consumer reads**: say what changed for them, in their
-terms.
+terms. A patch that renames or removes something says so in its title, because that is where a
+consumer whose build stopped compiling looks first.
