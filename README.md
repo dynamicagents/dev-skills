@@ -2,7 +2,8 @@
 
 The skills the Dynamic Agents workspaces install, in the
 [Agent Skills](https://agentskills.io/specification) format: the rules for working in a
-workspace, the pull-request workflow, and the discovery runs, with the scripts each one runs.
+workspace, the pull-request workflow, how a release is versioned, and the discovery runs, with
+the scripts each one runs.
 
 ```bash
 DISABLE_TELEMETRY=1 npx skills add dynamicagents/dev-skills --skill superproject -a universal claude-code -y
