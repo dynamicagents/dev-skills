@@ -271,6 +271,55 @@ test("the pull-request scripts refuse arguments that name nothing, before callin
   }
 });
 
+/**
+ * `cf verify` with `fetch` replaced, so nothing reaches Cloudflare: the stub prints the token and
+ * the account the request would have carried, and exits 3.
+ */
+const CF = join(SKILLS, "cloudflare-inspect", "scripts", "cf.mjs");
+const NO_NETWORK =
+  "data:text/javascript," +
+  encodeURIComponent(
+    'globalThis.fetch = async (url, init) => { console.error(`sent ${init.headers.Authorization} to ${new URL(url).pathname}`); process.exit(3); };'
+  );
+const cfVerify = (cwd, vars) => {
+  const { CLOUDFLARE_API_TOKEN: _token, CLOUDFLARE_ACCOUNT_ID: _account, ...rest } = env;
+  return spawnSync("node", ["--import", NO_NETWORK, CF, "verify"], { cwd, env: { ...rest, ...vars }, encoding: "utf8" });
+};
+
+test("cf takes .cf.env over the environment, never one key from each, and the environment without one", () => {
+  const cwd = scratch();
+  try {
+    const exported = { CLOUDFLARE_API_TOKEN: "exported-token", CLOUDFLARE_ACCOUNT_ID: "exported-account" };
+
+    const none = cfVerify(cwd, {});
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /no \.cf\.env in .*, and no CLOUDFLARE_API_TOKEN in the environment/);
+
+    const half = cfVerify(cwd, { CLOUDFLARE_API_TOKEN: "exported-token" });
+    assert.equal(half.status, 1);
+    assert.match(half.stderr, /CLOUDFLARE_ACCOUNT_ID is missing from the environment/);
+
+    const fromShell = cfVerify(cwd, exported);
+    assert.equal(fromShell.status, 3, fromShell.stderr);
+    assert.match(fromShell.stderr, /credentials from the environment/);
+    assert.match(fromShell.stderr, /sent Bearer exported-token to \/client\/v4\/accounts\/exported-account\//);
+
+    // wrangler's exported token must never stand in for the file, nor complete it.
+    writeFileSync(join(cwd, ".cf.env"), "CLOUDFLARE_ACCOUNT_ID=file-account\n");
+    const partial = cfVerify(cwd, exported);
+    assert.equal(partial.status, 1);
+    assert.match(partial.stderr, /CLOUDFLARE_API_TOKEN is missing from \.cf\.env/);
+
+    writeFileSync(join(cwd, ".cf.env"), "CLOUDFLARE_API_TOKEN=file-token\nCLOUDFLARE_ACCOUNT_ID=file-account\n");
+    const fromFile = cfVerify(cwd, exported);
+    assert.equal(fromFile.status, 3, fromFile.stderr);
+    assert.match(fromFile.stderr, /credentials from \.cf\.env/);
+    assert.match(fromFile.stderr, /sent Bearer file-token to \/client\/v4\/accounts\/file-account\//);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 const GH = join(SKILLS, "pull-requests", "scripts", "gh.mjs");
 
 test("a GitHub remote names its owner in every spelling git accepts, and no other host does", async () => {
