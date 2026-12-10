@@ -358,6 +358,20 @@ test("cf init writes an empty .cf.env only where git ignores it, and never over 
     mkdirSync(loose);
     assert.equal(spawnSync("node", [CF, "init"], { cwd: loose, env: { ...env, GIT_CEILING_DIRECTORIES: dir }, encoding: "utf8" }).status, 0);
     assert.match(readFileSync(join(loose, ".cf.env"), "utf8"), /^CLOUDFLARE_ACCOUNT_ID=$/m);
+
+    // A git that cannot answer is not taken for being outside a checkout, which fails the same way.
+    rmSync(file);
+    const unanswered = [
+      ["a broken config", () => writeFileSync(join(repo, ".git", "config"), "[core\n"), env],
+      ["no git to run", () => {}, { ...env, PATH: "" }]
+    ];
+    for (const [why, breakIt, vars] of unanswered) {
+      breakIt();
+      const r = spawnSync(process.execPath, [CF, "init"], { cwd: repo, env: vars, encoding: "utf8" });
+      assert.equal(r.status, 1, `${why}: ${r.stderr}`);
+      assert.match(r.stderr, /could not tell whether git ignores \.cf\.env here, so init wrote nothing/, why);
+      assert.throws(() => lstatSync(file), `${why}: the file was written`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

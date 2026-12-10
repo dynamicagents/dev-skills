@@ -138,15 +138,34 @@ CLOUDFLARE_ACCOUNT_ID=
 `;
 
 /**
+ * Whether git ignores `.cf.env` here, or `"outside"` when here is positively not a checkout,
+ * where there is nothing to commit it to. Anything git cannot answer is refused rather than
+ * taken as outside: a broken config or a missing git fails the same way leaving a checkout does,
+ * and a guard that read those as outside would let a token be written where git would commit it.
+ * Git's messages are pinned to English, since one of them is matched.
+ */
+function gitIgnoresEnvFile() {
+  const run = (args) => spawnSync("git", args, { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+  const unknown = (why) => die(`could not tell whether git ignores ${ENV_FILE} here, so init wrote nothing: ${why}`);
+  const where = run(["rev-parse", "--is-inside-work-tree"]);
+  if (where.error || where.status === null) return unknown(where.error?.message ?? "git did not run");
+  if (where.status !== 0)
+    return /not a git repository/.test(where.stderr) ? "outside" : unknown(where.stderr.trim());
+  if (where.stdout.trim() !== "true") return unknown("this is not a checkout's work tree");
+  // A tracked file is never ignored, whatever .gitignore says.
+  const check = run(["check-ignore", "-q", ENV_FILE]);
+  if (check.status === 0 || check.status === 1) return check.status === 0;
+  return unknown(check.error?.message ?? check.stderr.trim());
+}
+
+/**
  * `init` refuses a `.cf.env` that is already there, which it would have to read or replace,
- * and a checkout whose git does not ignore the file, which is how a token gets committed. A
- * tracked file counts as not ignored. Outside a git checkout there is nothing to commit it to.
+ * and a checkout whose git does not ignore the file, which is how a token gets committed.
  */
 function init() {
   const exists = () => die(`${ENV_FILE} is already here, and init never reads or replaces it`);
   if (fs.existsSync(ENV_FILE)) exists();
-  // `check-ignore` exits 0 for an ignored path, 1 for one that is not, and 128 outside a checkout.
-  if (spawnSync("git", ["check-ignore", "-q", ENV_FILE]).status === 1)
+  if (gitIgnoresEnvFile() === false)
     die(`git does not ignore ${ENV_FILE} here: list it in .gitignore, untrack it if git tracks it, then run init again`);
   try {
     fs.writeFileSync(ENV_FILE, ENV_TEMPLATE, { mode: 0o600, flag: "wx" });
