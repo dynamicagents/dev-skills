@@ -271,6 +271,27 @@ test("the pull-request scripts refuse arguments that name nothing, before callin
   }
 });
 
+test("cf reads its token from .cf.env alone, and refuses before calling Cloudflare without one", () => {
+  const cwd = scratch();
+  try {
+    const cf = join(SKILLS, "cloudflare-inspect", "scripts", "cf.mjs");
+    // An exported token is what wrangler uses, and must never stand in for the file.
+    const exported = { ...env, CLOUDFLARE_API_TOKEN: "exported", CLOUDFLARE_ACCOUNT_ID: "exported" };
+    const run = () => spawnSync("node", [cf, "verify"], { cwd, env: exported, encoding: "utf8" });
+
+    const none = run();
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /no \.cf\.env in /);
+
+    writeFileSync(join(cwd, ".cf.env"), "CLOUDFLARE_ACCOUNT_ID=abc\n");
+    const partial = run();
+    assert.equal(partial.status, 1);
+    assert.match(partial.stderr, /CLOUDFLARE_API_TOKEN is missing from \.cf\.env/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 const GH = join(SKILLS, "pull-requests", "scripts", "gh.mjs");
 
 test("a GitHub remote names its owner in every spelling git accepts, and no other host does", async () => {

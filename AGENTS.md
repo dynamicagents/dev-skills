@@ -13,6 +13,7 @@ framework do not go here.
 | [`superproject`](skills/superproject/SKILL.md) | a workspace of submodules: bootstrap, sync, remotes, pointers, the skills it installs |
 | [`pull-requests`](skills/pull-requests/SKILL.md) | one Copilot review per PR, answered in one pass, and merged once it has landed |
 | [`releases`](skills/releases/SKILL.md) | whether a change is a patch or a minor, the order packages release in, and what a release's notes carry |
+| [`cloudflare-inspect`](skills/cloudflare-inspect/SKILL.md) | a deployment's logs, traces, containers, AI Gateway calls and Workflows, read with a token kept out of the session |
 | [`security-audit-discovery`](skills/security-audit-discovery/SKILL.md) | a discovery run that looks for vulnerabilities and files private advisories |
 | [`issue-discovery`](skills/issue-discovery/SKILL.md) | a discovery run that looks for bugs, missing tests, docs and refactors, and files issues |
 | [`restructure-discovery`](skills/restructure-discovery/SKILL.md) | a discovery run that looks for a better way, and files proposals |
