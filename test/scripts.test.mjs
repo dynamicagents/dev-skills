@@ -320,6 +320,49 @@ test("cf takes .cf.env over the environment, never one key from each, and the en
   }
 });
 
+test("cf init writes an empty .cf.env only where git ignores it, and never over one", () => {
+  const dir = scratch();
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    git(["init", "-q", "-b", "main"], repo);
+    const init = (cwd) => node(CF, ["init"], cwd);
+    const file = join(repo, ".cf.env");
+
+    const unignored = init(repo);
+    assert.equal(unignored.status, 1);
+    assert.match(unignored.stderr, /git does not ignore \.cf\.env here/);
+    assert.throws(() => lstatSync(file), "a file git would commit was written");
+
+    writeFileSync(join(repo, ".gitignore"), ".cf.env\n");
+    const written = init(repo);
+    assert.equal(written.status, 0, written.stderr);
+    assert.equal(lstatSync(file).mode & 0o777, 0o600);
+    const template = readFileSync(file, "utf8");
+    assert.match(template, /^CLOUDFLARE_API_TOKEN=$/m);
+    assert.match(template, /^CLOUDFLARE_ACCOUNT_ID=$/m);
+
+    // Unfilled, it is still the file that answers: the shell's token does not stand in.
+    const unfilled = cfVerify(repo, { CLOUDFLARE_API_TOKEN: "exported-token", CLOUDFLARE_ACCOUNT_ID: "exported-account" });
+    assert.equal(unfilled.status, 1);
+    assert.match(unfilled.stderr, /CLOUDFLARE_API_TOKEN is missing from \.cf\.env/);
+
+    writeFileSync(file, "kept\n");
+    const again = init(repo);
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, /\.cf\.env is already here/);
+    assert.equal(readFileSync(file, "utf8"), "kept\n");
+
+    // Outside a checkout there is nothing to commit it to.
+    const loose = join(dir, "loose");
+    mkdirSync(loose);
+    assert.equal(spawnSync("node", [CF, "init"], { cwd: loose, env: { ...env, GIT_CEILING_DIRECTORIES: dir }, encoding: "utf8" }).status, 0);
+    assert.match(readFileSync(join(loose, ".cf.env"), "utf8"), /^CLOUDFLARE_ACCOUNT_ID=$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /**
  * `cf` against a fake API: `CF_ROUTES` is `[pattern, status, body]` rows, matched in order
  * against the path after the account and the query, and a request no row matches exits 4. A
