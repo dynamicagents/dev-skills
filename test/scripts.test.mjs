@@ -320,6 +320,133 @@ test("cf takes .cf.env over the environment, never one key from each, and the en
   }
 });
 
+/**
+ * `cf` against a fake API: `CF_ROUTES` is `[pattern, status, body]` rows, matched in order
+ * against the path after the account and the query, and a request no row matches exits 4. A
+ * body of `null` makes the request throw the way undici refuses a header, quoting it.
+ */
+const FAKE_API =
+  "data:text/javascript," +
+  encodeURIComponent(`globalThis.fetch = async (url, init) => {
+    const u = new URL(url);
+    const at = u.pathname.replace(/^\\/client\\/v4\\/accounts\\/[^/]+\\//, "") + u.search;
+    const row = JSON.parse(process.env.CF_ROUTES).find(([pattern]) => new RegExp(pattern).test(at));
+    if (!row) { console.error("unrouted " + at); process.exit(4); }
+    const [, status, body] = row;
+    if (body === null) throw new TypeError('Headers.append: "' + init.headers.Authorization + '" is an invalid header value.');
+    return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+  };`);
+const cf = (args, routes, vars = {}) => {
+  const { CLOUDFLARE_API_TOKEN: _token, CLOUDFLARE_ACCOUNT_ID: _account, ...rest } = env;
+  const cwd = scratch();
+  try {
+    return spawnSync("node", ["--import", FAKE_API, CF, ...args], {
+      cwd,
+      env: { ...rest, CLOUDFLARE_API_TOKEN: "secret-token", CLOUDFLARE_ACCOUNT_ID: "acct", CF_ROUTES: JSON.stringify(routes), ...vars },
+      encoding: "utf8"
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+};
+
+test("cf never prints its token: a token fetch would refuse is refused first, and a failed request is redacted", () => {
+  const split = cf(["verify"], [], { CLOUDFLARE_API_TOKEN: "secret-token\nsecond-line" });
+  assert.equal(split.status, 1);
+  assert.match(split.stderr, /CLOUDFLARE_API_TOKEN from the environment holds whitespace or a control character/);
+  assert.doesNotMatch(split.stderr + split.stdout, /secret-token|second-line/);
+
+  const thrown = cf(["verify"], [[".", 0, null]]);
+  assert.equal(thrown.status, 1);
+  assert.match(thrown.stderr, /failed: Headers\.append: "Bearer \*\*\*REDACTED\*\*\*"/);
+  assert.doesNotMatch(thrown.stderr + thrown.stdout, /secret-token/);
+});
+
+test("cf ai leaves out a call whose value matched under another metadata key", () => {
+  const calls = [
+    { id: "a", created_at: "2026-01-01T00:00:01Z", model: "m", metadata: { agent: "turn" } },
+    { id: "b", created_at: "2026-01-01T00:00:00Z", model: "m", metadata: { agent: "coding", phase: "turn" } }
+  ];
+  const routes = [["/logs\\?", 200, { success: true, result: calls, result_info: { total_count: 2 } }]];
+
+  const digest = cf(["ai", "--phase", "turn"], routes);
+  assert.equal(digest.status, 0, digest.stderr);
+  assert.match(digest.stdout, /^1 calls/m);
+  assert.match(digest.stdout, /\bb\b.*coding turn/);
+  assert.doesNotMatch(digest.stdout, /\ba\b +m /);
+  assert.match(digest.stdout, /left out 1 call whose value sat under another metadata key/);
+
+  const json = cf(["ai", "--phase", "turn", "--json"], routes);
+  assert.equal(json.status, 0, json.stderr);
+  assert.deepEqual(JSON.parse(json.stdout).result.map((l) => l.id), ["b"]);
+});
+
+test("cf ai <id> puts a streamed chat reply back together, and prints a reply it cannot read as it is", () => {
+  const log = "ai-gateway/gateways/[^/]+/logs/x";
+  const stored = (reply) => [
+    [`${log}/request$`, 200, { messages: [{ role: "user", content: "hi" }] }],
+    [`${log}/response$`, 200, reply],
+    [`${log}$`, 200, { success: true, result: { id: "x" } }]
+  ];
+  const chunks = [
+    { delta: { role: "assistant", reasoning_content: "think" } },
+    { delta: { content: "Hel" } },
+    { delta: { content: "lo", tool_calls: [{ index: 0, id: "c1", function: { name: "run", arguments: '{"a"' } }] } },
+    { delta: { tool_calls: [{ index: 0, function: { arguments: ":1}" } }] }, finish_reason: "tool_calls" }
+  ];
+  const message = {
+    role: "assistant",
+    content: "Hello",
+    reasoning_content: "think",
+    tool_calls: [{ id: "c1", type: "function", function: { name: "run", arguments: '{"a":1}' } }]
+  };
+
+  // Workers AI's logs hold the chunks as one JSON object; the SSE form reads the same.
+  const asObject = { id: "r", object: "chat.completion.chunk", choices: chunks };
+  const asSse = chunks.map((c) => `data: ${JSON.stringify({ choices: [c] })}\n\n`).join("") + "data: [DONE]\n\n";
+  for (const reply of [asObject, asSse]) {
+    const json = cf(["ai", "x", "--json"], stored(reply));
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout).response, { choices: [{ message, finish_reason: "tool_calls" }] });
+
+    const digest = cf(["ai", "x"], stored(reply));
+    assert.equal(digest.status, 0, digest.stderr);
+    assert.match(digest.stdout, /◀ REPLY: finish tool_calls\n\nHello\ntool_calls:/);
+    assert.match(digest.stdout, /reasoning:\n {2}think/);
+  }
+
+  const unreadable = cf(["ai", "x"], stored("upstream said no"));
+  assert.equal(unreadable.status, 0, unreadable.stderr);
+  assert.match(unreadable.stdout, /◀ REPLY\nupstream said no/);
+});
+
+test("cf containers reads every page of an application's instances", () => {
+  const instance = (id, digest, started) => ({
+    id,
+    image: `registry.cloudflare.com/acct/box@sha256:${digest}`,
+    started_at: started,
+    status: { state: "stopped", exit_code: 0 }
+  });
+  const routes = [
+    ["instances\\?page_token=two$", 200, { result: { instances: [instance("i2", "bbbbbbbbb", "2026-01-01T00:00:00Z")] }, result_info: {} }],
+    [
+      "instances$",
+      200,
+      { result: { instances: [instance("i1", "aaaaaaaaa", "2026-01-02T00:00:00Z")] }, result_info: { next_page_token: "two" } }
+    ],
+    ["containers/applications$", 200, { success: true, result: [{ id: "app", name: "box" }] }]
+  ];
+
+  const json = cf(["containers", "--json"], routes);
+  assert.equal(json.status, 0, json.stderr);
+  assert.deepEqual(JSON.parse(json.stdout)[0].instances.map((i) => i.id), ["i1", "i2"]);
+
+  const digest = cf(["containers"], routes);
+  assert.equal(digest.status, 0, digest.stderr);
+  assert.match(digest.stdout, /aaaaaaa {2}1 instance .*\n {2}bbbbbbb {2}1 instance/);
+  assert.doesNotMatch(digest.stdout, /further pages/);
+});
+
 const GH = join(SKILLS, "pull-requests", "scripts", "gh.mjs");
 
 test("a GitHub remote names its owner in every spelling git accepts, and no other host does", async () => {
