@@ -23,18 +23,22 @@ repository root:
 "cf": "node .agents/skills/cloudflare-inspect/scripts/cf.mjs"
 ```
 
-## The token stays in `.cf.env`
+## Where the token comes from
 
 The script reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from `.cf.env` in the
-directory it runs from, and from nowhere else: a variable the shell exports, wrangler's own token
-included, is ignored. The token is an account token with read access to what the commands read:
+directory it runs from. Where there is no `.cf.env`, it reads them from the environment instead,
+which is how a container that holds no file is given them. A `.cf.env` wins outright: with one
+present, the environment is not read, so wrangler's own exported token cannot stand in for it.
+Every run names the source it used on stderr, so check that line when the answer looks like
+another account's. The token is an account token with read access to what the commands read:
 Workers Observability, Workflows, AI Gateway and Containers.
 
-- **Never read, print or copy `.cf.env`**, and never pass the token as an argument. The script
-  holds it in memory and redacts it from everything it prints, which is the whole reason it
-  exists rather than `curl`.
+- **Never read, print or copy `.cf.env`** or the variables, and never pass the token as an
+  argument. The script holds it in memory and redacts it from everything it prints, which is the
+  whole reason it exists rather than `curl`.
 - **Git must ignore `.cf.env`** in every checkout that holds one, before the file is written.
-- A worktree has none of its own: run from the checkout that has it.
+- A worktree has none of its own: run from the checkout that has it, or the script falls back to
+  whatever the shell exports.
 
 ## Which command answers what
 

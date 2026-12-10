@@ -5,11 +5,14 @@
  * `--help` lists the commands, and the skill's SKILL.md says what each one can and cannot
  * prove.
  *
- * The credentials are `.cf.env` in the working directory, parsed here and never loaded into
- * `process.env`. Loading it there would keep a variable the shell already exports, so a
- * `CLOUDFLARE_API_TOKEN` set for wrangler would win over the file without a word. The token is
- * never an argument, so it stays out of shell history and out of an agent's context, and every
- * line printed goes through `out`, which redacts it from whatever the API echoes back.
+ * The credentials are `.cf.env` in the working directory where there is one, and the
+ * environment where there is not, which is how a container that holds no file is given them.
+ * The file wins outright, and is parsed here rather than loaded into `process.env`: loading it
+ * would keep a variable the shell already exports, so a `CLOUDFLARE_API_TOKEN` set for wrangler
+ * would win over the file without a word. Which source answered goes to stderr on every run, so
+ * a deploy token picked up from the shell says so. The token is never an argument, so it stays
+ * out of shell history and out of an agent's context, and every response is redacted as it
+ * arrives.
  */
 
 import fs from "node:fs";
@@ -27,8 +30,9 @@ const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]);
 const USAGE = `
 Usage: node cf.mjs <command> [flags]
 
-Read the Cloudflare account a deployment runs on, with the read-only token in
-${ENV_FILE} in the working directory (CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID).
+Read the Cloudflare account a deployment runs on, with CLOUDFLARE_API_TOKEN, a
+read-only token, and CLOUDFLARE_ACCOUNT_ID from ${ENV_FILE} in the working
+directory, or from the environment when there is no ${ENV_FILE}.
 
   verify                                 check the token
   logs [--since 1h] [--worker <name>]    Worker logs
@@ -69,20 +73,35 @@ function die(msg) {
   process.exit(1);
 }
 
+const KEYS = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"];
+
+/**
+ * The file's pair or the environment's, never one key from each: a file missing a key is
+ * refused rather than completed from the shell, whose token may be another account's.
+ */
 function credentials() {
-  let text;
-  try {
-    text = fs.readFileSync(ENV_FILE, "utf8");
-  } catch {
-    die(
-      `no ${ENV_FILE} in ${process.cwd()}. Create it with CLOUDFLARE_API_TOKEN, a read-only ` +
-        `account token, and CLOUDFLARE_ACCOUNT_ID, and make sure git ignores it.`
-    );
+  if (fs.existsSync(ENV_FILE)) {
+    let text;
+    try {
+      text = fs.readFileSync(ENV_FILE, "utf8");
+    } catch (err) {
+      die(`could not read ${ENV_FILE}: ${err?.message ?? String(err)}`);
+    }
+    const env = parseEnv(text);
+    for (const key of KEYS) if (!env[key]) die(`${key} is missing from ${ENV_FILE}`);
+    console.error(`cf: credentials from ${ENV_FILE}`);
+    return { token: env.CLOUDFLARE_API_TOKEN, accountId: env.CLOUDFLARE_ACCOUNT_ID };
   }
-  const env = parseEnv(text);
-  for (const key of ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"])
-    if (!env[key]) die(`${key} is missing from ${ENV_FILE}`);
-  return { token: env.CLOUDFLARE_API_TOKEN, accountId: env.CLOUDFLARE_ACCOUNT_ID };
+  const missing = KEYS.filter((key) => !process.env[key]);
+  if (missing.length === KEYS.length)
+    die(
+      `no ${ENV_FILE} in ${process.cwd()}, and no CLOUDFLARE_API_TOKEN in the environment. Create ` +
+        `${ENV_FILE} with CLOUDFLARE_API_TOKEN, a read-only account token, and CLOUDFLARE_ACCOUNT_ID, ` +
+        `and make sure git ignores it.`
+    );
+  if (missing.length > 0) die(`no ${ENV_FILE} here, and ${missing.join(" and ")} is missing from the environment`);
+  console.error(`cf: credentials from the environment, as there is no ${ENV_FILE} here`);
+  return { token: process.env.CLOUDFLARE_API_TOKEN, accountId: process.env.CLOUDFLARE_ACCOUNT_ID };
 }
 
 const { token, accountId } = credentials();
