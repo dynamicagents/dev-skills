@@ -379,6 +379,11 @@ test("cf ai leaves out a call whose value matched under another metadata key", (
   const json = cf(["ai", "--phase", "turn", "--json"], routes);
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(JSON.parse(json.stdout).result.map((l) => l.id), ["b"]);
+
+  // A page of nothing but misbound rows says no more than that page holds no match.
+  const unread = cf(["ai", "--agent", "turn", "--limit", "1"], [["/logs\\?", 200, { success: true, result: [calls[1]], result_info: { total_count: 9 } }]]);
+  assert.equal(unread.status, 0, unread.stderr);
+  assert.match(unread.stdout, /no match in the 1 calls read, and 8 were not read\. Pass --all/);
 });
 
 test("cf ai <id> puts a streamed chat reply back together, and prints a reply it cannot read as it is", () => {
@@ -400,6 +405,7 @@ test("cf ai <id> puts a streamed chat reply back together, and prints a reply it
     reasoning_content: "think",
     tool_calls: [{ id: "c1", type: "function", function: { name: "run", arguments: '{"a":1}' } }]
   };
+  const joined = { choices: [{ index: 0, message, finish_reason: "tool_calls" }] };
 
   // Workers AI's logs hold the chunks as one JSON object; the SSE form reads the same.
   const asObject = { id: "r", object: "chat.completion.chunk", choices: chunks };
@@ -407,13 +413,37 @@ test("cf ai <id> puts a streamed chat reply back together, and prints a reply it
   for (const reply of [asObject, asSse]) {
     const json = cf(["ai", "x", "--json"], stored(reply));
     assert.equal(json.status, 0, json.stderr);
-    assert.deepEqual(JSON.parse(json.stdout).response, { choices: [{ message, finish_reason: "tool_calls" }] });
+    assert.deepEqual(JSON.parse(json.stdout).response, joined);
 
     const digest = cf(["ai", "x"], stored(reply));
     assert.equal(digest.status, 0, digest.stderr);
     assert.match(digest.stdout, /◀ REPLY: finish tool_calls\n\nHello\ntool_calls:/);
     assert.match(digest.stdout, /reasoning:\n {2}think/);
   }
+
+  // Each choice is its own message, and a tool call's index is counted within its choice.
+  const alternatives = {
+    choices: [
+      { index: 0, delta: { content: "A" } },
+      { index: 1, delta: { content: "B", tool_calls: [{ index: 0, id: "b0", function: { name: "f", arguments: "" } }] } },
+      { index: 0, delta: { tool_calls: [{ index: 0, id: "a0", function: { name: "g", arguments: "" } }] }, finish_reason: "tool_calls" },
+      { index: 1, delta: {}, finish_reason: "stop" }
+    ]
+  };
+  const both = JSON.parse(cf(["ai", "x", "--json"], stored(alternatives)).stdout).response.choices;
+  assert.deepEqual(
+    both.map((c) => [c.index, c.message.content, c.message.tool_calls.map((t) => t.id), c.finish_reason]),
+    [
+      [0, "A", ["a0"], "tool_calls"],
+      [1, "B", ["b0"], "stop"]
+    ]
+  );
+
+  // The body is redacted as it arrives, and a token split across two deltas is in neither.
+  const split = { choices: [{ index: 0, delta: { content: "secret-" } }, { index: 0, delta: { content: "token" } }] };
+  const cut = cf(["ai", "x", "--max", "7"], stored(split));
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.doesNotMatch(cut.stdout, /secret-/);
 
   const unreadable = cf(["ai", "x"], stored("upstream said no"));
   assert.equal(unreadable.status, 0, unreadable.stderr);

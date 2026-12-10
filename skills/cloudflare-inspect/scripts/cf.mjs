@@ -586,10 +586,13 @@ function responsesReply(text) {
 }
 
 /**
- * A streamed Chat Completions reply, put back together as one message. AI Gateway has logged a
- * Workers AI one as a JSON object whose `choices` are the stream's chunks, each a `delta`
- * (measured); a log holding the SSE itself, a `data:` line per chunk, reads the same way. A tool
- * call arrives in pieces keyed by its `index`.
+ * A streamed Chat Completions reply, put back together as one message per choice. AI Gateway has
+ * logged a Workers AI one as a JSON object whose `choices` are the stream's chunks, each a `delta`
+ * carrying its choice's `index` (measured); a log holding the SSE itself, a `data:` line per
+ * chunk, reads the same way. A tool call arrives in pieces keyed by its own `index`.
+ *
+ * Every joined string is redacted again: the body was redacted as it arrived, but a token split
+ * across two deltas was in neither, and a display limit could cut it before `out` sees it whole.
  */
 function chatStreamReply(text, json) {
   const chunks = Array.isArray(json?.choices)
@@ -600,23 +603,41 @@ function chatStreamReply(text, json) {
         .flatMap((line) => parseJson(line.slice("data: ".length))?.choices ?? []);
   const deltas = chunks.filter((c) => c?.delta);
   if (deltas.length === 0) return null;
-  const message = { role: "assistant", content: "", reasoning_content: "" };
-  const calls = [];
-  let finish = null;
-  for (const { delta, finish_reason } of deltas) {
-    message.content += delta.content ?? "";
-    message.reasoning_content += delta.reasoning_content ?? delta.reasoning ?? "";
+  const choices = [];
+  for (const { index, delta, finish_reason } of deltas) {
+    const choice = (choices[index ?? 0] ??= {
+      index: index ?? 0,
+      message: { role: "assistant", content: "", reasoning_content: "" },
+      calls: [],
+      finish_reason: null
+    });
+    choice.message.content += delta.content ?? "";
+    choice.message.reasoning_content += delta.reasoning_content ?? delta.reasoning ?? "";
     for (const piece of delta.tool_calls ?? []) {
-      const call = (calls[piece.index ?? calls.length] ??= { id: piece.id, type: "function", function: { name: "", arguments: "" } });
+      const call = (choice.calls[piece.index ?? choice.calls.length] ??= {
+        id: piece.id,
+        type: "function",
+        function: { name: "", arguments: "" }
+      });
       call.id ??= piece.id;
       call.function.name += piece.function?.name ?? "";
       call.function.arguments += piece.function?.arguments ?? "";
     }
-    finish = finish_reason ?? finish;
+    choice.finish_reason = finish_reason ?? choice.finish_reason;
   }
-  if (calls.length) message.tool_calls = calls.filter(Boolean);
-  if (!message.reasoning_content) delete message.reasoning_content;
-  return { choices: [{ message, finish_reason: finish }] };
+  return {
+    choices: choices.filter(Boolean).map(({ index, message, calls, finish_reason }) => {
+      message.content = redact(message.content);
+      message.reasoning_content = redact(message.reasoning_content);
+      if (!message.reasoning_content) delete message.reasoning_content;
+      for (const call of calls.filter(Boolean)) {
+        call.function.name = redact(call.function.name);
+        call.function.arguments = redact(call.function.arguments);
+        (message.tool_calls ??= []).push(call);
+      }
+      return { index, message, finish_reason };
+    })
+  };
 }
 
 /** A logged reply in whichever shape it was stored, or null when none of them reads it. */
@@ -809,8 +830,11 @@ async function cmdAi(args) {
       `\n⚠ left out ${plural(misbound, "call")} whose value sat under another metadata key. The API cannot tie a value to its key, so its count of ${total ?? "?"} includes them.`
     );
   if (flags.all && flags.json) return void out(JSON.stringify(logs, null, 2));
+  // `total` is authoritative, so what is missing is said rather than guessed from a page's length.
+  const unread = total != null && total > read.length;
+  const narrower = `Pass --all, raise --limit (max ${AI_MAX_LIMIT}) or narrow --since.`;
   if (logs.length === 0) {
-    out("no AI Gateway calls match");
+    out(unread ? `no match in the ${read.length} calls read, and ${total - read.length} were not read. ${narrower}` : "no AI Gateway calls match");
     return void misboundNote();
   }
 
@@ -846,12 +870,8 @@ async function cmdAi(args) {
       `${clock(Date.parse(l.created_at))}  ${l.id}  ${(l.model ?? "?").padEnd(24)} ${io} ${c} ${`${l.duration ?? "?"}ms`.padEnd(8)} ${st.padEnd(6)} ${where}`.trimEnd()
     );
   }
-  // `total` is authoritative, so this says what is missing rather than guessing from a page's
-  // length, and the totals above cover only the rows shown, which is what `--all` is for.
-  if (total != null && total > read.length)
-    out(
-      `\n⚠ showing ${logs.length} of ${total}, and the totals cover only those. Pass --all, raise --limit (max ${AI_MAX_LIMIT}) or narrow --since.`
-    );
+  // The totals above cover only the rows shown, which is what `--all` is for.
+  if (unread) out(`\n⚠ showing ${logs.length} of ${total}, and the totals cover only those. ${narrower}`);
   misboundNote();
 }
 
@@ -929,7 +949,8 @@ async function cmdAiDetail(gw, id, flags) {
   const choice = resBody?.choices?.[0];
   const reply = choice?.message;
   if (reply) {
-    out(`◀ REPLY: finish ${choice.finish_reason ?? "?"}`);
+    const others = resBody.choices.length - 1;
+    out(`◀ REPLY: finish ${choice.finish_reason ?? "?"}${others > 0 ? ` · the first of ${others + 1} choices, --json has all` : ""}`);
     out("");
     out(truncate(messageText(reply), max));
     if (reply.reasoning_content) {
