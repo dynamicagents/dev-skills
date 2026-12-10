@@ -35,7 +35,7 @@ ${ENV_FILE} in the working directory (CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_I
        [--level error] [--grep <text>]
        [--app] [--limit 100] [--json|--raw]
   logs --container <app> [--since 1h]    a container application's own output,
-       [--grep <text>] [--limit 100]     its long lines reassembled
+       [--grep <text>] [--limit 100]     oldest first
   spans [--since 1h] [--worker <name>]   traces, oldest first
         [--object <id>] [--entrypoint <class>] [--name <span>] [--trace <id>]
         [--app] [--limit 100] [--json|--raw]
@@ -147,7 +147,9 @@ async function request(method, apiPath, { query = [], body } = {}) {
   if (payload !== undefined) headers["Content-Type"] = "application/json";
   console.error(`→ ${method} ${redact(url.pathname + url.search)}`);
   const res = await fetch(url, { method, headers, body: payload });
-  const text = await res.text();
+  // Redacted here, before anything parses or shortens it: a token cut by a display limit leaves
+  // a prefix that redacting the printed line would no longer find.
+  const text = redact(await res.text());
   console.error(`← ${res.status} ${res.statusText}`);
   return { res, text };
 }
@@ -387,13 +389,17 @@ async function cmdContainerLogs(flags, { from, to, limit, sinceLabel }) {
 }
 
 /**
- * Records as lines, oldest first so a stack reads top to bottom. One long line arrives split
- * across consecutive `processId`s, which is the order that puts it back together. The container
- * is the sandbox object's id, as the Worker's logs name it.
+ * One row per record, oldest first so a stack reads top to bottom. Records written within one
+ * millisecond keep their order by `$metadata.timestampNs`. A record carries nothing that marks
+ * it as part of a longer line (`processId` and `messageId` are placeholders), so a line split
+ * across records reads as consecutive rows rather than being joined on a guess. The container is
+ * the sandbox object's id, as the Worker's logs name it.
  */
+const nanos = (r) => (/^\d+$/.test(String(r.$metadata?.timestampNs)) ? BigInt(r.$metadata.timestampNs) : 0n);
+
 function containerLines(records) {
   return [...records]
-    .sort((a, b) => a.timestamp - b.timestamp || Number(a.$containers?.processId) - Number(b.$containers?.processId))
+    .sort((a, b) => a.timestamp - b.timestamp || (nanos(a) < nanos(b) ? -1 : nanos(a) > nanos(b) ? 1 : 0))
     .map((r) => ({
       at: r.timestamp,
       container: r.$containers?.container?.id ?? r.$containers?.applicationId ?? "?",
@@ -502,12 +508,14 @@ function truncate(s, max) {
   return `${s.slice(0, max)}\n  …[+${s.length - max} chars, --full for all]`;
 }
 
-// Best-effort readable text for one chat message: a string, multimodal parts, or tool calls.
+// Readable text for one chat message: its content, a string or multimodal parts, and then its
+// tool calls, which an assistant message can carry beside content.
 function messageText(msg) {
-  if (typeof msg.content === "string" && msg.content.length) return msg.content;
-  if (Array.isArray(msg.content)) return msg.content.map((p) => p.text ?? `[${p.type ?? "part"}]`).join("\n");
-  if (msg.tool_calls) return `tool_calls: ${JSON.stringify(msg.tool_calls, null, 2)}`;
-  return JSON.stringify(msg.content ?? msg);
+  const parts = [];
+  if (typeof msg.content === "string" && msg.content.length) parts.push(msg.content);
+  else if (Array.isArray(msg.content)) parts.push(msg.content.map((p) => p.text ?? `[${p.type ?? "part"}]`).join("\n"));
+  if (msg.tool_calls) parts.push(`tool_calls: ${JSON.stringify(msg.tool_calls, null, 2)}`);
+  return parts.length ? parts.join("\n") : JSON.stringify(msg.content ?? msg);
 }
 
 // One Responses API input or output item, as a heading and its text.
@@ -665,7 +673,13 @@ async function cmdAi(args) {
   // Every filter goes to the API, for the reason `logs --grep` does: applied here they would run
   // after `per_page`, and `--since 2h` would search the newest page and report no match for a
   // window holding hundreds. `model` is a case-insensitive substring match there (verified).
-  const filters = aiFilters(flags);
+  const asked = aiFilters(flags);
+  // `--all` reads many pages of a list newest first, and a call that lands between two pages
+  // would shift the second: one call read twice, the oldest never. So every page is held to the
+  // calls that existed when the first was asked for, and an id already read is not read again.
+  const filters = flags.all
+    ? [...asked, { key: "created_at", operator: "lt", value: [new Date().toISOString()] }]
+    : asked;
   const page = async (n) => {
     const query = [
       ["per_page", String(limit)],
@@ -689,9 +703,11 @@ async function cmdAi(args) {
   const logs = json?.result ?? [];
   if (flags.all && total != null && total > logs.length) {
     if (total > AI_ALL_MAX) die(`--all would page through ${total} calls; narrow it (max ${AI_ALL_MAX})`);
+    const seen = new Set(logs.map((l) => l.id));
     for (let n = 2; logs.length < total; n++) {
-      const more = parseJson(await page(n))?.result ?? [];
+      const more = (parseJson(await page(n))?.result ?? []).filter((l) => !seen.has(l.id));
       if (more.length === 0) break;
+      for (const l of more) seen.add(l.id);
       logs.push(...more);
     }
   }
@@ -715,7 +731,7 @@ async function cmdAi(args) {
   const byPhase = tally(logs, (l) => l.metadata?.phase);
   if (byAgent || byPhase)
     out([byAgent && `agent: ${byAgent}`, byPhase && `phase: ${byPhase}`].filter(Boolean).join(" · "));
-  out(`${range(times)}${total != null ? `  ·  ${total} ${filters.length > 0 ? "matching" : "stored"}` : ""}`);
+  out(`${range(times)}${total != null ? `  ·  ${total} ${asked.length > 0 ? "matching" : "stored"}` : ""}`);
   out("");
   for (const l of logs) {
     const io = `${l.tokens_in ?? 0}→${l.tokens_out ?? 0}`.padEnd(11);
@@ -792,6 +808,11 @@ async function cmdAiDetail(gw, id, flags) {
   } else if (Array.isArray(items)) {
     const effort = reqBody.reasoning?.effort;
     out(`▶ REQUEST: ${plural(items.length, "item")}${effort ? ` · reasoning ${effort}` : ""}`);
+    // The Responses API takes the system prompt as `instructions`, beside the items.
+    if (reqBody.instructions) {
+      out("\n[instructions]");
+      out(truncate(reqBody.instructions, max));
+    }
     for (const item of items) {
       const [heading, text] = responsesItem(item);
       out(`\n${heading}`);
