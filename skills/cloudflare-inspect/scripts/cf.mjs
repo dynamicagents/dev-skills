@@ -47,7 +47,7 @@ directory, or from the environment when there is no ${ENV_FILE}.
         [--object <id>] [--entrypoint <class>] [--name <span>] [--trace <id>]
         [--app] [--limit 100] [--json|--raw]
   ai [--since 2h] [--model <m>]          AI Gateway calls
-     [--task <id>] [--agent <name>]      selected by what agents-core tags a call with
+     [--task <id>] [--agent <name>]      selected by what the think harness tags a call with
      [--phase <turn|subagent|compaction>]
      [--subagent <class>] [--event <id>]
      [--limit 20] [--all] [--json|--raw] --all totals every match, not one page
@@ -770,8 +770,8 @@ async function cmdWf(args) {
   }
 }
 
-// Each `ai` flag that selects by an AI Gateway metadata key agents-core stamps on every model
-// call, and that key: `gatewayLogFields` in `@dynamicagents/agents-core/model`.
+// Each `ai` flag that selects by an AI Gateway metadata key the `think` harness stamps on every
+// model call, and that key: `gatewayLogFields` in `@dynamicagents/agents-harnesses/think/model`.
 const AI_METADATA_KEYS = { task: "taskId", agent: "agent", phase: "phase", subagent: "subAgent" };
 const AI_METADATA_FLAGS = Object.keys(AI_METADATA_KEYS);
 
