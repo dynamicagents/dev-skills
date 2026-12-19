@@ -380,7 +380,8 @@ test("cf init writes an empty .cf.env only where git ignores it, and never over 
 /**
  * `cf` against a fake API: `CF_ROUTES` is `[pattern, status, body]` rows, matched in order
  * against the path after the account and the query, and a request no row matches exits 4. A
- * body of `null` makes the request throw the way undici refuses a header, quoting it.
+ * body of `null` makes the request throw the way undici refuses a header, quoting it, and one of
+ * `"$echo"` answers with an empty page carrying the request's own body as `request`.
  */
 const FAKE_API =
   "data:text/javascript," +
@@ -391,6 +392,8 @@ const FAKE_API =
     if (!row) { console.error("unrouted " + at); process.exit(4); }
     const [, status, body] = row;
     if (body === null) throw new TypeError('Headers.append: "' + init.headers.Authorization + '" is an invalid header value.');
+    if (body === "$echo")
+      return new Response(JSON.stringify({ success: true, result: { events: { events: [] } }, request: JSON.parse(init.body) }), { status });
     return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
   };`);
 const cf = (args, routes, vars = {}) => {
@@ -505,6 +508,28 @@ test("cf ai <id> puts a streamed chat reply back together, and prints a reply it
   const unreadable = cf(["ai", "x"], stored("upstream said no"));
   assert.equal(unreadable.status, 0, unreadable.stderr);
   assert.match(unreadable.stdout, /◀ REPLY\nupstream said no/);
+});
+
+test("cf logs --app drops a fetch to a named entrypoint, and keeps every other origin, an alarm's lines among them", () => {
+  const sent = (args) => {
+    const r = cf(["logs", ...args, "--raw"], [["^workers/observability/telemetry/query$", 200, "$echo"]]);
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).request.parameters.filters ?? [];
+  };
+  assert.deepEqual(sent([]), []);
+  // The shape the telemetry API took, measured: a group is the one way to say "or" beside the
+  // other filters, which it still ands with.
+  assert.deepEqual(sent(["--app", "--grep", "dispatching"]), [
+    { key: "$metadata.message", operation: "includes", value: "dispatching", type: "string" },
+    {
+      kind: "group",
+      filterCombination: "or",
+      filters: [
+        { key: "$metadata.origin", operation: "neq", value: "fetch", type: "string" },
+        { key: "$workers.entrypoint", operation: "is_null", type: "string" }
+      ]
+    }
+  ]);
 });
 
 test("cf containers reads every page of an application's instances", () => {
