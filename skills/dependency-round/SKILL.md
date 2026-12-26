@@ -38,7 +38,10 @@ and "Skills".
 
 ## Packages
 
-In the train's order: agents-core, agents-harnesses, agents-plugins, then create-dynamicagents.
+Upstream first, among the repositories the workspace's own `AGENTS.md` lists. In dev-agents that
+is g2a-protocol, agents-core, agents-harnesses, agents-plugins, then create-dynamicagents. A
+repository both workspaces hold, such as g2a-protocol, takes one pull request and not one from
+each.
 
 - `npm run verify:peer-ranges -- --latest`, where a repository has it, names a release outside a
   peer range. The `releases` skill says when a range widens and when its floor moves.
@@ -62,9 +65,12 @@ npm run probe:claude-code    # the registry's latest; stops if it is already the
 npm run probe:codex
 ```
 
-A probe that passes is run again with `-- --record`, and what it writes is committed. Its report
-of what changed goes in the pull request. A probe that fails leaves the pin where it is, and the
-pull request says which check failed.
+**Compare the Claude families in the report with the page before recording**, as "Model families"
+says: Claude Code's version is what moves them, so recording it is what accepts the move.
+
+A probe that passes is then run again with `-- --record`, and what it writes is committed. Its
+report of what changed goes in the pull request. A probe that fails leaves the pin where it is,
+and the pull request says which check failed.
 
 ## Model families
 
@@ -85,14 +91,17 @@ For an OpenAI family whose newest model is not the one in `CODEX_MODELS`:
 2. Edit the entry, and run `npm run probe:codex -- <verified version> --record`. It fails on a
    model the pinned Codex does not list, which means that the Codex version has to move first.
 3. With `CLOUDFLARE_ACCOUNT_ID` and `AI_GATEWAY_TOKEN` in the environment,
-   `npm run probe:codex -- --live` runs every family through AI Gateway. It is the only check
-   that the gateway serves them, so without the credentials the pull request says it was not run.
+   `npm run probe:codex -- <verified version> --live` runs every family through AI Gateway. Name
+   the version, or it runs the registry's latest instead of the one deployments install. It is
+   the only check that the gateway serves them, so without the credentials the pull request says
+   it was not run.
 
 For a Claude family, compare the page with the families the probe's report names. When the page
 has a newer one, it says which Claude Code version brings it.
 
 **When a page cannot be read, or it and the probe disagree, the mapping stays**, and the pull
-request says why. A family that OpenAI adds or retires is a change to what a deployment may
+request says why. For a Claude family that means the Claude Code version stays, when the new one
+would move it. A family that OpenAI adds or retires is a change to what a deployment may
 write, so report it and leave the decision to the owner.
 
 A move changes the model of every deployment that takes the release, conversations already open
