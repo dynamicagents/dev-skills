@@ -88,7 +88,7 @@ remote branch, so a clone by anybody else can fetch it.
 
 ## Symlinks a clone flattened
 
-`CLAUDE.md -> AGENTS.md`, and every entry in `.claude/skills/`, is a symlink. On a filesystem
+Each entry in `.claude/skills/` is a symlink. On a filesystem
 where git's first probe for symlink support failed, a clone checks each one out as a plain file
 holding the target's name, and `git status` calls that clean. `bootstrap` and `sync` repair it:
 `scripts/symlinks.mjs` says how, and why it leaves alone anything that is not exactly what git

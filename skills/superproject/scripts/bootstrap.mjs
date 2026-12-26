@@ -6,7 +6,7 @@
  * `git clone --recurse-submodules` already brings the repos, and because git
  * stores symlinks verbatim `.claude/skills/` arrives working — unless the clone
  * decided this filesystem has no symlinks, in which case every link arrives as a
- * plain file naming its own target, `CLAUDE.md` included, and nothing says so.
+ * plain file naming its own target, and git reports a clean checkout.
  * Repairing that is `symlinks.mjs`, whose header has the why. What is missing
  * besides is a branch to work on and the `node_modules` trees.
  *
@@ -116,7 +116,7 @@ run("node", [join(here, "skills.mjs")]);
 
 // A heal warning is a path where a symlink belongs and a file still sits, which only
 // a person can settle. `skills.mjs` above validates the skill links and nothing else,
-// so an unresolved `CLAUDE.md` would otherwise leave "Ready." and an exit 0 behind,
+// so a flattened link elsewhere would otherwise leave "Ready." and an exit 0 behind,
 // and this is the run that was supposed to say so.
 if (healed.some(({ warnings }) => warnings.length > 0)) {
   process.exitCode = 1;
