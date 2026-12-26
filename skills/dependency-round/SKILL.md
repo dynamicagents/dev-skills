@@ -97,7 +97,10 @@ For an OpenAI family whose newest model is not the one in `CODEX_MODELS`:
    it was not run.
 
 For a Claude family, compare the page with the families the probe's report names. When the page
-has a newer one, it says which Claude Code version brings it.
+has a newer one, it says which Claude Code version brings it. AI Gateway has to serve each model
+the report names before that version is recorded, because a refused model fails the run:
+`https://developers.cloudflare.com/ai/models/anthropic/<id>/index.md` answers `200`, with the id
+as the catalogue spells it, `claude-opus-5.6` for `claude-opus-5-6`.
 
 **When a page cannot be read, or it and the probe disagree, the mapping stays**, and the pull
 request says why. For a Claude family that means the Claude Code version stays, when the new one
