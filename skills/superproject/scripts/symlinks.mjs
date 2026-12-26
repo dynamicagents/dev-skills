@@ -1,9 +1,8 @@
 /**
  * Put the symlinks back when a clone flattened them.
  *
- * `CLAUDE.md -> AGENTS.md`, and every entry in `.claude/skills/`, is a symlink,
- * and git stores one verbatim: mode 120000, and a blob whose entire content is
- * the target path. That is the portability guarantee `skills.mjs` describes — the
+ * Git stores each `.claude/skills/` symlink in mode 120000, with the target path
+ * as the entire blob. That is the portability guarantee `skills.mjs` describes — the
  * link text is committed, so a clone is supposed to bring working links.
  *
  * Except when it does not. git probes for symlink support the first time it
@@ -16,15 +15,8 @@
  * here. Nothing complains, and the probe's verdict outlives whatever made it
  * fail — the config is written once and re-read forever.
  *
- * What that costs:
- *
- *   - **`CLAUDE.md` stops being instructions.** It becomes a nine-byte file
- *     reading `AGENTS.md`. An agent loads it, finds a filename where the
- *     conventions should have been, and proceeds without them. Nothing reports
- *     this, because from git's side nothing is wrong.
- *   - **`npm run check` fails**, in the one way `skills.mjs` will not fix on its
- *     own: every skill link reported as "a real file, not a link", each with
- *     instructions to sort it out by hand.
+ * `npm run check` then reports each flattened skill link as a regular file
+ * and gives instructions for repairing it.
  *
  * So `bootstrap` and `sync` both run this, and it does two things per repo — the
  * superproject and every submodule with a checkout, because each has its own
@@ -181,8 +173,8 @@ export const heal = (dir, label) => {
     if (!symlinksWork(dir)) {
       warnings.push(
         `${label}: \`core.symlinks\` is off and this filesystem cannot create one, so the links stay as text ` +
-          `files. On Windows that is Developer Mode (or an elevated shell); elsewhere it is the mount. Until ` +
-          `then \`CLAUDE.md\` is the nine characters \`AGENTS.md\` and \`npm run check\` will fail.`
+          `files. On Windows that is Developer Mode (or an elevated shell); elsewhere it is the mount. ` +
+          `Flattened skill links will fail \`npm run check\`.`
       );
       return { label, note: "filesystem has no symlinks — left alone", warnings };
     }
