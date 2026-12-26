@@ -80,7 +80,7 @@ rather than answer from memory, since a model may be newer than anything a sessi
 
 | family | read | what moves it |
 | --- | --- | --- |
-| OpenAI's: `astra`, `sol`, `terra`, `luna` | "Featured models" in https://developers.openai.com/api/docs/models.md | an edit to `CODEX_MODELS`, in agents-harnesses' `src/codex/models.ts` |
+| OpenAI's: `astra`, `sol`, `terra`, `luna` | "Featured models" in https://developers.openai.com/api/docs/models.md | an edit to `CODEX_MODELS`, in agents-harnesses' `src/models/openai.ts` |
 | Claude's: `opus`, `sonnet`, `haiku`, `fable` | "Version history" in https://code.claude.com/docs/en/model-config.md | the Claude Code version alone, so nothing to edit |
 
 For an OpenAI family whose newest model is not the one in `CODEX_MODELS`:
